@@ -23,8 +23,11 @@ jobs:
       - name: Install WinFsp and locate Inno Setup
         shell: pwsh
         run: |
-          choco install winfsp --yes --no-progress
-          if ($LASTEXITCODE -notin 0,3010) { throw 'WinFsp installation failed' }
+          $msi = Join-Path $env:RUNNER_TEMP 'winfsp.msi'
+          Invoke-WebRequest 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
+          if ((Get-FileHash $msi).Hash -ne '36CE01F9EEDBBE6842B7FB4BEDC79D7D4F71983E8ACEB6877B46A07B331C7E19') { throw 'WinFsp hash mismatch' }
+          $setup = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/norestart' -PassThru -Wait
+          if ($setup.ExitCode -notin 0,3010) { throw "WinFsp installation failed ($($setup.ExitCode))" }
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
@@ -72,3 +75,4 @@ jobs:
           gh release create "v$version" packages/* --target "$GITHUB_SHA" \
             --title "TeleSafeDrive Hybrid $version for Windows x64" \
             --notes-file RELEASE.md
+
