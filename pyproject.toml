@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tele-safe-drive"
+version = "0.2.0"
+description = "Safer Telegram-as-storage: client-side encrypted chunked uploads to a private channel"
+requires-python = ">=3.13"
+dependencies = ["cryptography>=42"]
+
+[project.optional-dependencies]
+telegram = ["telethon>=1.36,<2"]
+keyring = ["keyring>=24"]
+watch = ["watchdog>=4"]
+
+[project.scripts]
+tele-safe-drive = "tele_safe_drive.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

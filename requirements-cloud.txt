@@ -1,0 +1,15 @@
+altgraph==0.17.5
+cffi==2.1.1
+cryptography==51.0.1
+packaging==26.4
+pefile==2024.8.26
+pyaes==1.6.1
+pyasn1==0.6.5
+pycparser==3.12
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pywin32-ctypes==0.2.3
+refuse==0.0.4
+rsa==4.9.1
+setuptools==84.2.1
+Telethon==1.46.0

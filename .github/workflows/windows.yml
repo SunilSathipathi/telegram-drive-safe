@@ -1,0 +1,74 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Install WinFsp and locate Inno Setup
+        shell: pwsh
+        run: |
+          choco install winfsp --yes --no-progress
+          if ($LASTEXITCODE -notin 0,3010) { throw 'WinFsp installation failed' }
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          exit 0
+      - name: Test temporary drives and build Windows packages
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\setup\Start.ps1 -Test -Build -Smoke
+          $p = Start-Process .\dist\TeleSafeDriveHybrid.exe -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'Packaged app did not start' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/TeleSafeDrive-Setup.exe
+            dist/TeleSafeDriveHybrid.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    concurrency: telegram-drive-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: packages
+      - name: Publish each version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          if gh release view "v$version" >/dev/null 2>&1; then exit 0; fi
+          (cd packages && sha256sum --check SHA256SUMS.txt)
+          gh release create "v$version" packages/* --target "$GITHUB_SHA" \
+            --title "TeleSafeDrive Hybrid $version for Windows x64" \
+            --notes-file RELEASE.md
