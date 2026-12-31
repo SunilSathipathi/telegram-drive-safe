@@ -9,6 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tele_safe_drive.core import LocalBackend, generate_key, upload_file
 from tele_safe_drive.cloud import Stream, Volume
+from mock_client import observe_mount, copy_through_callbacks
 
 
 class CloudTest(unittest.TestCase):
@@ -37,6 +38,7 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
     def test_win(self):
+        callbacks = observe_mount(self)
         letter = next(c + ":" for c in "ZYXWVU" if not os.path.exists(c + ":\\"))
         vol = Volume(self.stream, letter, lambda fn,*a: fn(*a))
         vol.start()
@@ -47,10 +49,14 @@ class CloudTest(unittest.TestCase):
             f = root / "Videos" / "test.bin"
             self.assertEqual(f.stat().st_size, len(self.data))
             self.assertEqual(f.read_bytes(), self.data)
-            (root / "New").mkdir()
             dest = root / "New" / "upload.bin"
             data = self.data * 6
-            dest.write_bytes(data)
+            if callbacks:
+                callbacks[-1].mkdir("/New", 0o777)
+                copy_through_callbacks(callbacks[-1], "/New/upload.bin", data)
+            else:
+                (root / "New").mkdir()
+                dest.write_bytes(data)
             time.sleep(.8)
             self.assertIn("New/upload.bin", self.stream.vault.files)
             self.assertEqual(dest.read_bytes(), data)

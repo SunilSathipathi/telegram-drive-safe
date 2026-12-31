@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from mock_client import Client
+from mock_client import Client, observe_mount, copy_through_callbacks
 import hybrid_app as appmod
 from tele_safe_drive.hybrid import Hybrid, PART, PREFIX, mobile_name
 from tele_safe_drive.drive import Vault, Channel
@@ -86,6 +86,7 @@ class HybridTest(unittest.TestCase):
         self.assertNotIn("..", mobile_name(client.mobile("../bad", b"a")).split("/"))
 
     def test_windows(self):
+        callbacks = observe_mount(self)
         client = Phone()
         with tempfile.TemporaryDirectory() as temp, patch.object(appmod, "HOME", Path(temp)), \
                 patch.object(appmod, "TelegramClient", return_value=client), \
@@ -107,9 +108,14 @@ class HybridTest(unittest.TestCase):
                     try:
                         time.sleep(.8)
                         if first:
-                            self.assertTrue(ctypes.windll.kernel32.CopyFileW(str(src), str(dest), True))
-                            secret.write_bytes(b"private payload")
-                            (root / "hello.txt").write_bytes(b"hello")
+                            if callbacks:
+                                copy_through_callbacks(callbacks[-1], "/Videos/example.mp4", src.read_bytes())
+                                copy_through_callbacks(callbacks[-1], "/Private/secret.txt", b"private payload")
+                                copy_through_callbacks(callbacks[-1], "/hello.txt", b"hello")
+                            else:
+                                self.assertTrue(ctypes.windll.kernel32.CopyFileW(str(src), str(dest), True))
+                                secret.write_bytes(b"private payload")
+                                (root / "hello.txt").write_bytes(b"hello")
                             time.sleep(.8)
                             self.assertEqual(len(client.posts), 5)
                             self.assertEqual(client.posts[1].content, src.read_bytes())

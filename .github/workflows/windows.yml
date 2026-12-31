@@ -35,6 +35,8 @@ jobs:
           exit 0
       - name: Test temporary drives and build Windows packages
         shell: pwsh
+        env:
+          TSD_HOSTED_READONLY: '1'
         run: |
           python -m venv .venv
           .\setup\Start.ps1 -Test -Build -Smoke
@@ -75,4 +77,3 @@ jobs:
           gh release create "v$version" packages/* --target "$GITHUB_SHA" \
             --title "TeleSafeDrive Hybrid $version for Windows x64" \
             --notes-file RELEASE.md
-

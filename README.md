@@ -87,3 +87,4 @@ Run `.\setup\Start.ps1 -Test -Smoke` to exercise the desktop startup and tempora
 The [Windows workflow](.github/workflows/windows.yml) tests pull requests and main. A successful main build publishes each VERSION once. To prepare a release, update VERSION, pyproject.toml, setup/TeleSafeDrive.iss and RELEASE.md together. [Build history](https://github.com/SunilSathipathi/telegram-drive-safe/actions)
 
 An independent project using [Telethon](https://github.com/LonamiWebs/Telethon) and [WinFsp](https://winfsp.dev/). No affiliation with Telegram.
+On GitHub-hosted Windows machines the mounted test volume is write-protected. CI invokes the same create, write and close callbacks directly, then reads the resulting files through WinFsp. On a local Windows desktop the default tests also copy through Windows itself.
