@@ -2,7 +2,7 @@
 [Setup]
 AppId=SunilSathipathi.TeleSafeDriveHybrid
 AppName={#AppName}
-AppVersion=0.2.0
+AppVersion=0.2.1
 AppPublisher=SunilSathipathi
 AppPublisherURL=https://github.com/SunilSathipathi/telegram-drive-safe
 DefaultDirName={localappdata}\Programs\TeleSafeDrive Hybrid

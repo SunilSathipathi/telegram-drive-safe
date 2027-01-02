@@ -1,12 +1,15 @@
+import asyncio
 import ctypes
 import io
 import os
+import struct
+import subprocess
+import zlib
 import tempfile
 import threading
 import time
 import tkinter as tk
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,6 +22,7 @@ from tele_safe_drive.drive import Vault, Channel
 from tele_safe_drive.incoming import Incoming
 from tele_safe_drive.cloud import Stream
 from telethon import types
+from telethon.sync import TelegramClient
 
 
 class Phone(Client):
@@ -55,14 +59,33 @@ class Phone(Client):
         buf.name = name
         return self.send_file(None, buf, caption)
 
+    @property
+    def loop(self):
+        return asyncio.get_event_loop()
+
     def iter_download(self, msg, offset, request_size, limit):
-        assert request_size == PART and limit == 1
-        self.reads.append((msg.id, offset))
-        return nullcontext(iter([msg.content[offset:offset + PART]]))
+        # Run Telethon's real iterator, replacing only the network request.
+        client = TelegramClient(None, 1, "offline")
+        async def request(sender, req):
+            self.reads.append((msg.id, req.offset))
+            return SimpleNamespace(bytes=msg.content[req.offset:req.offset + req.limit])
+        client._call = request
+        if isinstance(msg.media, types.MessageMediaPhoto):
+            media = types.MessageMediaPhoto(photo=types.Photo(
+                msg.id, 1, b"ref", None, [types.PhotoSize("x", 100, 100, len(msg.content))], 0))
+        else:
+            media = types.MessageMediaDocument(document=types.Document(
+                msg.id, 1, b"ref", None, msg.file.mime_type, len(msg.content), 0, []))
+        message = types.Message(msg.id, types.PeerChannel(333), media=media)
+        return client.iter_download(message, offset=offset, request_size=request_size, limit=limit)
 
 
 class HybridTest(unittest.TestCase):
     def test_archive_and_media(self):
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self.addCleanup(asyncio.set_event_loop, None)
+        self.addCleanup(loop.close)
         client = Phone()
         ch = Channel(client, SimpleNamespace(id=333))
         archive = Vault(ch, "mock passphrase", None, None)
@@ -83,6 +106,7 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(stream.read(stream.vault.files["Private/old.txt"],7,0), b"private")
         self.assertEqual(stream.read(stream.vault.files["Documents/a.txt"],3,0), b"one")
         self.assertEqual(client.reads, [(4,0)])
+        self.assertEqual(stream.read(stream.vault.files["Photos/Telegram-6.jpg"], 5, 0), b"photo")
         self.assertNotIn("..", mobile_name(client.mobile("../bad", b"a")).split("/"))
 
     def test_windows(self):
@@ -99,6 +123,13 @@ class HybridTest(unittest.TestCase):
             dest = root / "Videos" / "example.mp4"
             secret = root / "Private" / "secret.txt"
             mobile = root / "Documents" / "phone.txt"
+            image = root / "Photos" / "sample.png"
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data))
+            pixels = b"".join(b"\0" + os.urandom(1500) for _ in range(368))
+            png = (b"\x89PNG\r\n\x1a\n" +
+                   chunk(b"IHDR", struct.pack(">IIBBBBB", 500, 368, 8, 2, 0, 0, 0)) +
+                   chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
             for first in [True, False]:
                 window = tk.Tk()
                 window.withdraw()
@@ -124,11 +155,26 @@ class HybridTest(unittest.TestCase):
                                 self.assertNotIn("secret.txt", msg.raw_text)
                                 self.assertNotIn(b"private payload", msg.content)
                             client.mobile("phone.txt", b"from phone")
+                            photo = client.mobile("sample.png", png)
+                            photo.file.mime_type = "image/png"
                             for _ in range(170):
                                 if mobile.exists():
                                     break
                                 time.sleep(.1)
                         self.assertEqual(mobile.read_bytes(), b"from phone")
+                        # A separate viewer process must be able to decode the PNG on the drive.
+                        subprocess.run([sys.executable, "-c",
+                            "import sys, tkinter as tk; root=tk.Tk(); root.withdraw(); "
+                            "pic=tk.PhotoImage(file=sys.argv[1]); "
+                            "assert (pic.width(), pic.height()) == (500,368); root.destroy()",
+                            str(image)], check=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+                        for source, expected in [(image, png), (mobile, b"from phone")]:
+                            with source.open("rb") as opened:
+                                self.assertEqual(opened.read(16), expected[:16])
+                            target = Path(temp) / source.name
+                            if not ctypes.windll.kernel32.CopyFileW(str(source), str(target), False):
+                                raise ctypes.WinError()
+                            self.assertEqual(target.read_bytes(), expected)
                         self.assertEqual(secret.read_bytes(), b"private payload")
                         self.assertEqual(dest.read_bytes(), src.read_bytes())
                         self.assertEqual((root/"hello.txt").read_bytes(), b"hello")
@@ -149,7 +195,7 @@ class HybridTest(unittest.TestCase):
                 app.commands.put(0)
                 threading.Thread(target=app.worker, args=(1,"x"*32,letter), daemon=True).start()
                 window.after(100,tick)
-                window.after(30000,app.close)
+                window.after(60000,app.close)
                 window.mainloop()
                 errors.assert_not_called()
                 self.assertEqual(results, ["ok"])

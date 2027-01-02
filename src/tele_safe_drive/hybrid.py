@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 
 from telethon import functions, types
-from telethon.errors import FileReferenceExpiredError
+from telethon.errors import FileReferenceExpiredError, FilerefUpgradeNeededError
 from .cloud import Stream
 from .drive import MARK
 from .incoming import Incoming
@@ -19,6 +19,15 @@ MAX_NATIVE = 4000 * PART
 PREFIX = "TeleSafeDrive • /"
 FOLDERS = ("Private", "Photos", "Videos", "Music", "Documents")
 BAD = re.compile(r'[\x00-\x1f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]')
+
+
+async def download_part(client, msg, offset):
+    # Telethon 1.46 initializes its internal client lazily on first iteration.
+    # Its synchronous context manager looks up that client before it exists.
+    async with client.iter_download(msg, offset=offset, request_size=PART, limit=1) as chunks:
+        async for chunk in chunks:
+            return bytes(chunk)
+    raise IOError("Telegram returned no data for this part")
 
 
 def private(path):
@@ -214,10 +223,9 @@ class Hybrid(Stream):
         offset = index * PART
         for attempt in range(2):
             try:
-                with client.iter_download(msg, offset=offset, request_size=PART, limit=1) as chunks:
-                    data = bytes(next(iter(chunks)))
+                data = client.loop.run_until_complete(download_part(client, msg, offset))
                 break
-            except FileReferenceExpiredError:
+            except (FileReferenceExpiredError, FilerefUpgradeNeededError):
                 if attempt:
                     raise
                 fresh = client.get_messages(self.vault.channel.entity, ids=msg.id)
